@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stickman Lights the Bomb — Prisheekaaa</title>
+  <style>
+    :root {
+      --bg: #050608;
+      --panel: rgba(14, 17, 23, 0.78);
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #ff9f4a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #11151f 0%, #050608 72%);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      cursor: default;
+    }
+    canvas.lit-ready { cursor: pointer; }
+
+    #prompt {
+      position: absolute;
+      bottom: 8%;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      color: #fde68a;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+      white-space: nowrap;
+    }
+    #prompt.hidden { opacity: 0; }
+
+    #status-toast {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      max-width: 440px;
+      padding: 7px 11px;
+      border-radius: 9px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      font-size: 11px;
+      color: var(--muted);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #controls {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      z-index: 20;
+    }
+    .btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.2s, transform 0.1s;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn:active { transform: scale(0.97); }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="c" width="1920" height="1080"></canvas>
+    <div id="prompt">Loading eyes.jpg &amp; prisheekaaa.jpg...</div>
+  </div>
+  <div id="status-toast">Auto-loading local media...</div>
+
+  <div id="controls">
+    <button class="btn" id="replay-btn">Replay (R)</button>
+  </div>
+
+  <audio id="bg-audio" preload="auto" loop></audio>
+
+  <script>
+    const W = 1920, H = 1080;
+    const GROUND_Y = 820;
+    const BOMB_GROUND_X = 460;
+    const BOMB_GROUND_Y = GROUND_Y - 52;
+    const DETONATE_X = W * 0.50;
+    const DETONATE_Y = H * 0.42;
+    const FINAL_MESSAGE = "I LOVEEE YOUUUUHHH PRISHEEKAAA <3333";
+
+    const EYES_URL = "eyes.jpg";
+    const PIC2_URL = "prisheekaaa.jpg";
+    const MUSIC_URL = "Dilruba Dilnasheen(KoshalWorld.Com).mp3";
+
+    const PARTICLE_COUNT = 55000;
+    const DISPERSE_DURATION = 0.78;
+    const MORPH_DURATION = 3.4;
+    const IMAGE_FADE_DURATION = 1.4;
+    const HOLD_EYES_DURATION = 1.8;
+    const CRACK_DURATION = 0.9;
+    const HOLD_SECOND_PIC_DURATION = 1.25;
+    const FINAL_MORPH_DURATION = 3.4;
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const promptEl = document.getElementById("prompt");
+    const toastEl = document.getElementById("status-toast");
+    const audio = document.getElementById("bg-audio");
+
+    const pCanvas = document.createElement("canvas");
+    pCanvas.width = W; pCanvas.height = H;
+    const pCtx = pCanvas.getContext("2d");
+    const pImgData = pCtx.createImageData(W, H);
+    const pBuf32 = new Uint32Array(pImgData.data.buffer);
+
+    function setStatus(msg) {
+      toastEl.textContent = msg;
+    }
+
+    let audioUnlocked = false;
+    let blobFallbackTried = false;
+    let audioReadyLabel = "Music: pending";
+    const MUSIC_VOLUME = 0.65;
+
+    function setDefaultAudioSrc() {
+      audio.src = encodeURI(MUSIC_URL);
+      audio.load();
+    }
+
+    async function ensureBlobFallback() {
+      if (blobFallbackTried) return false;
+      blobFallbackTried = true;
+      try {
+        const res = await fetch(encodeURI(MUSIC_URL));
+        if (!res.ok) return false;
+        const blob = await res.blob();
+        if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+        audio.src = URL.createObjectURL(blob);
+        audio.load();
+        audioReadyLabel = "Music: loaded (blob)";
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function startAudioFromBeginning() {
+      if (!audio.src) setDefaultAudioSrc();
+      audio.volume = MUSIC_VOLUME;
+
+      const playNow = async () => {
+        try {
+          audio.currentTime = 0;
+        } catch (_) {}
+
+        try {
+          await audio.play();
+          setStatus(`${audioReadyLabel} (from start)`);
+        } catch (_) {
+          if (await ensureBlobFallback()) {
+            audio.addEventListener("loadedmetadata", () => {
+              try { audio.currentTime = 0; } catch (_) {}
+              audio.play().catch(() => {});
+            }, { once: true });
+          } else {
+            setStatus("Music blocked or missing — serve over Live Server / localhost");
+          }
+        }
+      };
+
+      if (audio.readyState >= 1) {
+        await playNow();
+      } else {
+        audio.addEventListener("loadedmetadata", playNow, { once: true });
+        audio.addEventListener("error", async () => {
+          if (await ensureBlobFallback()) {
+            audio.addEventListener("loadedmetadata", playNow, { once: true });
+          } else {
+            setStatus("Music file not found over HTTP");
+          }
+        }, { once: true });
+      }
+    }
+
+    audio.addEventListener("canplay", () => {
+      if (!audio.src.startsWith("blob:")) audioReadyLabel = "Music: ready";
+    });
+    audio.addEventListener("error", async () => {
+      if (await ensureBlobFallback()) {
+        setStatus("Music: switched to blob fallback");
+      }
+    });
+
+    setDefaultAudioSrc();
+    document.getElementById("replay-btn").addEventListener("click", resetSim);
+
+    function smoothstep(t) {
+      t = Math.max(0, Math.min(1, t));
+      return t * t * (3 - 2 * t);
+    }
+
+    // Fast neon-outline pink hearts (no gradients, no shadowBlur)
+    const PINK_PALETTE = [
+      [255, 105, 180],
+      [255, 150, 215],
+      [255, 75, 155],
+      [255, 195, 232],
+    ];
+
+    function createHeart() {
+      const [r, g, b] = PINK_PALETTE[Math.floor(Math.random() * PINK_PALETTE.length)];
+      const angle = Math.random() * Math.PI * 2;
+      const rx = 470 + Math.random() * 440;
+      const ry = 215 + Math.random() * 230;
+      return {
+        baseX: W * 0.5 + Math.cos(angle) * rx,
+        y: H * 0.5 + Math.sin(angle) * ry,
+        size: 9 + Math.random() * 15,
+        vx: (Math.random() - 0.5) * 16,
+        vy: -14 - Math.random() * 24,
+        phase: Math.random() * Math.PI * 2,
+        pulseSpeed: 1.8 + Math.random() * 2.2,
+        swayAmp: 12 + Math.random() * 22,
+        rot: (Math.random() - 0.5) * 0.5,
+        vr: (Math.random() - 0.5) * 0.4,
+        r, g, b,
+      };
+    }
+
+    const hearts = Array.from({ length: 52 }, createHeart);
+
+    function traceHeartPath(g, s) {
+      g.beginPath();
+      g.moveTo(0, s * 0.35);
+      g.bezierCurveTo(-s * 0.9, -s * 0.35, -s * 0.55, -s * 1.15, 0, -s * 0.55);
+      g.bezierCurveTo(s * 0.55, -s * 1.15, s * 0.9, -s * 0.35, 0, s * 0.35);
+      g.closePath();
+    }
+
+    function updateAndDrawHearts(dt, time, visibility) {
+      if (visibility <= 0.01) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      for (const h of hearts) {
+        h.y += h.vy * dt;
+        h.baseX += h.vx * dt;
+        h.rot += h.vr * dt;
+
+        if (h.y < 90 || h.baseX < 90 || h.baseX > W - 90) {
+          const fresh = createHeart();
+          fresh.y = H - 120 - Math.random() * 180;
+          Object.assign(h, fresh);
+        }
+
+        const x = h.baseX + Math.sin(time * 1.2 + h.phase) * h.swayAmp;
+        const pulse = 0.72 + 0.28 * Math.sin(time * h.pulseSpeed + h.phase);
+        const alpha = visibility * (0.55 + 0.45 * pulse);
+        const s = h.size * (0.88 + 0.18 * pulse);
+
+        ctx.save();
+        ctx.translate(x, h.y);
+        ctx.rotate(h.rot);
+        traceHeartPath(ctx, s);
+
+        // Outer neon aura stroke
+        ctx.strokeStyle = `rgba(${h.r},${h.g},${h.b},${alpha * 0.28})`;
+        ctx.lineWidth = 7.5;
+        ctx.stroke();
+
+        // Mid neon bloom stroke
+        ctx.strokeStyle = `rgba(${h.r},${h.g},${h.b},${alpha * 0.62})`;
+        ctx.lineWidth = 3.4;
+        ctx.stroke();
+
+        // Crisp bright core outline
+        ctx.strokeStyle = `rgba(255,232,246,${Math.min(1, alpha * 0.95)})`;
+        ctx.lineWidth = 1.35;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    function makeProceduralEyesCanvas() {
+      const off = document.createElement("canvas");
+      off.width = W; off.height = H;
+      const g = off.getContext("2d");
+      g.fillStyle = "#08080c";
+      g.fillRect(0, 0, W, H);
+      const cx = W / 2, cy = H / 2;
+      for (const offset of [-315, 315]) {
+        const ex = cx + offset;
+        g.save();
+        g.beginPath();
+        g.ellipse(ex, cy, 240, 125, 0, 0, Math.PI * 2);
+        g.fillStyle = "#ebe1dc";
+        g.fill();
+        g.clip();
+        g.beginPath();
+        g.arc(ex, cy, 102, 0, Math.PI * 2);
+        g.fillStyle = "#6e4635";
+        g.fill();
+        g.beginPath();
+        g.arc(ex, cy, 44, 0, Math.PI * 2);
+        g.fillStyle = "#121014";
+        g.fill();
+        g.beginPath();
+        g.arc(ex - 28, cy - 30, 18, 0, Math.PI * 2);
+        g.fillStyle = "#fff8f2";
+        g.fill();
+        g.restore();
+      }
+      return { canvas: off, ox: 0, oy: 0, w: W, h: H };
+    }
+
+    function makeProceduralPic2Canvas() {
+      const off = document.createElement("canvas");
+      off.width = 1280; off.height = 760;
+      const g = off.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 1280, 760);
+      grad.addColorStop(0, "#1c0f24");
+      grad.addColorStop(0.5, "#3b1736");
+      grad.addColorStop(1, "#140c1a");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 1280, 760);
+      g.fillStyle = "#ffd1e6";
+      g.font = "700 84px system-ui, sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText("PRISHEEKAAA", 640, 350);
+      g.fillStyle = "#ff9ecb";
+      g.font = "500 36px system-ui, sans-serif";
+      g.fillText("run via Live Server or python -m http.server 8000", 640, 440);
+      return { canvas: off, ox: (W - 1280) / 2, oy: (H - 760) / 2, w: 1280, h: 760 };
+    }
+
+    function fitImageToStage(img) {
+      const maxW = W * 0.92, maxH = H * 0.88;
+      const scale = Math.min(maxW / img.width, maxH / img.height);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const off = document.createElement("canvas");
+      off.width = w; off.height = h;
+      off.getContext("2d").drawImage(img, 0, 0, w, h);
+      return { canvas: off, ox: (W - w) / 2, oy: (H - h) / 2, w, h };
+    }
+
+    function samplePointsFromAsset(asset, seed = 42) {
+      const g = asset.canvas.getContext("2d");
+      const data = g.getImageData(0, 0, asset.w, asset.h).data;
+      const stride = 2;
+      const sw = Math.ceil(asset.w / stride);
+      const sh = Math.ceil(asset.h / stride);
+      const sampleCount = sw * sh;
+
+      const cdf = new Float64Array(sampleCount);
+      const xsArr = new Uint16Array(sampleCount);
+      const ysArr = new Uint16Array(sampleCount);
+      let sum = 0, k = 0;
+
+      for (let y = 0; y < asset.h; y += stride) {
+        const row = y * asset.w * 4;
+        for (let x = 0; x < asset.w; x += stride) {
+          const p = row + x * 4;
+          const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+          sum += 0.08 + (lum / 255) * 1.4;
+          cdf[k] = sum;
+          xsArr[k] = x;
+          ysArr[k] = y;
+          k++;
+        }
+      }
+
+      const tx = new Float32Array(PARTICLE_COUNT);
+      const ty = new Float32Array(PARTICLE_COUNT);
+      const tr = new Float32Array(PARTICLE_COUNT);
+      const tg = new Float32Array(PARTICLE_COUNT);
+      const tb = new Float32Array(PARTICLE_COUNT);
+
+      let s = seed >>> 0;
+      const rand = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const rVal = rand() * sum;
+        let lo = 0, hi = k - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (cdf[mid] < rVal) lo = mid + 1;
+          else hi = mid;
+        }
+        const x = xsArr[lo], y = ysArr[lo];
+        const p = (y * asset.w + x) * 4;
+        tx[i] = asset.ox + x + (rand() - 0.5) * 2.0;
+        ty[i] = asset.oy + y + (rand() - 0.5) * 2.0;
+        tr[i] = data[p];
+        tg[i] = data[p + 1];
+        tb[i] = data[p + 2];
+      }
+      return { tx, ty, tr, tg, tb };
+    }
+
+    function sampleTextPoints(text, seed = 99) {
+      const off = document.createElement("canvas");
+      off.width = W; off.height = H;
+      const g = off.getContext("2d");
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, W, H);
+
+      const words = text.split(" ");
+      const lines = words.length >= 4
+        ? [words.slice(0, 3).join(" "), words.slice(3).join(" ")]
+        : [text];
+
+      let fontSize = 136;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      while (fontSize > 48) {
+        g.font = `800 ${fontSize}px system-ui, sans-serif`;
+        if (Math.max(...lines.map(l => g.measureText(l).width)) <= W * 0.90) break;
+        fontSize -= 4;
+      }
+
+      const lineH = fontSize * 1.25;
+      const startY = H / 2 - ((lines.length - 1) * lineH) / 2;
+      g.fillStyle = "#fff";
+      lines.forEach((ln, i) => g.fillText(ln, W / 2, startY + i * lineH));
+
+      const data = g.getImageData(0, 0, W, H).data;
+      const coords = [];
+      for (let y = 0; y < H; y += 3) {
+        const row = y * W * 4;
+        for (let x = 0; x < W; x += 3) {
+          if (data[row + x * 4] > 60) coords.push(x, y);
+        }
+      }
+
+      const tx = new Float32Array(PARTICLE_COUNT);
+      const ty = new Float32Array(PARTICLE_COUNT);
+      const tr = new Float32Array(PARTICLE_COUNT);
+      const tg = new Float32Array(PARTICLE_COUNT);
+      const tb = new Float32Array(PARTICLE_COUNT);
+
+      let s = seed >>> 0;
+      const rand = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+
+      const count = coords.length / 2;
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const pick = Math.floor(rand() * count) * 2;
+        const shimmer = (rand() - 0.5) * 24;
+        tx[i] = coords[pick] + (rand() - 0.5) * 3.2;
+        ty[i] = coords[pick + 1] + (rand() - 0.5) * 3.2;
+        tr[i] = Math.min(255, Math.max(0, 255 + shimmer * 0.4));
+        tg[i] = Math.min(255, Math.max(0, 194 + shimmer));
+        tb[i] = Math.min(255, Math.max(0, 220 + shimmer));
+      }
+      return { tx, ty, tr, tg, tb };
+    }
+
+    function generateCracks(cx, cy, maxR, seed = 11) {
+      let s = seed >>> 0;
+      const rand = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+      const branches = [];
+      for (let i = 0; i < 13; i++) {
+        let angle = (Math.PI * 2 * i) / 13 + (rand() - 0.5) * 0.44;
+        let x = cx, y = cy;
+        const pts = [[x, y]];
+        const steps = 7 + Math.floor(rand() * 6);
+        const stepLen = maxR / steps;
+        for (let k = 0; k < steps; k++) {
+          angle += (rand() - 0.5) * 0.68;
+          x += Math.cos(angle) * stepLen * (0.75 + rand() * 0.5);
+          y += Math.sin(angle) * stepLen * (0.75 + rand() * 0.5);
+          pts.push([x, y]);
+          if (k >= 2 && k <= steps - 2 && rand() < 0.45) {
+            let sa = angle + (rand() < 0.5 ? -1 : 1) * (0.45 + rand() * 0.5);
+            let sx = x, sy = y;
+            const sub = [[sx, sy]];
+            for (let m = 0; m < 3 + Math.floor(rand() * 4); m++) {
+              sa += (rand() - 0.5) * 0.8;
+              sx += Math.cos(sa) * stepLen * 0.72;
+              sy += Math.sin(sa) * stepLen * 0.72;
+              sub.push([sx, sy]);
+            }
+            branches.push({ pts: sub, startAt: 0.25 + rand() * 0.4 });
+          }
+        }
+        branches.push({ pts, startAt: 0 });
+      }
+      return branches;
+    }
+
+    function drawCrackingAsset(asset, branches, progress, shakeX, shakeY) {
+      const { canvas: img, ox, oy, w, h } = asset;
+      const cx = ox + w * 0.5, cy = oy + h * 0.5;
+      const cols = 4, rows = 3;
+      const tw = w / cols, th = h / rows;
+      const drift = Math.pow(progress, 1.7) * 42;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const tx = ox + c * tw, ty = oy + r * th;
+          const dx = (tx + tw * 0.5 - cx) / Math.max(1, w * 0.5);
+          const dy = (ty + th * 0.5 - cy) / Math.max(1, h * 0.5);
+          const jitter = Math.sin(progress * 42 + r * 7 + c * 13) * progress * 5;
+          ctx.drawImage(
+            img,
+            c * tw, r * th, tw, th,
+            tx + dx * drift + shakeX + jitter,
+            ty + dy * drift + shakeY - jitter * 0.6,
+            tw, th
+          );
+        }
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const b of branches) {
+        const localP = Math.max(0, Math.min(1, (progress - b.startAt) / Math.max(0.01, 1 - b.startAt)));
+        if (localP <= 0) continue;
+        const count = Math.max(2, Math.floor(b.pts.length * localP));
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const [px, py] = b.pts[i];
+          if (i === 0) ctx.moveTo(px + shakeX, py + shakeY);
+          else ctx.lineTo(px + shakeX, py + shakeY);
+        }
+        ctx.strokeStyle = `rgba(255, 175, 95, ${0.45 + 0.55 * progress})`;
+        ctx.lineWidth = progress > 0.55 ? 3 : 5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    let eyesAsset = makeProceduralEyesCanvas();
+    let pic2Asset = makeProceduralPic2Canvas();
+    let eyesTarget = samplePointsFromAsset(eyesAsset, 42);
+    let pic2Target = samplePointsFromAsset(pic2Asset, 77);
+    let messageTarget = sampleTextPoints(FINAL_MESSAGE, 99);
+    let eyesCracks = generateCracks(eyesAsset.ox + eyesAsset.w / 2, eyesAsset.oy + eyesAsset.h / 2, Math.max(eyesAsset.w, eyesAsset.h) * 0.55, 211);
+    let pic2Cracks = generateCracks(pic2Asset.ox + pic2Asset.w / 2, pic2Asset.oy + pic2Asset.h / 2, Math.max(pic2Asset.w, pic2Asset.h) * 0.55, 307);
+
+    function loadLocalImage(url, onLoad) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            onLoad(fitImageToStage(img));
+          } catch (_) {}
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = encodeURI(url);
+      });
+    }
+
+    Promise.all([
+      loadLocalImage(EYES_URL, (asset) => {
+        eyesAsset = asset;
+        eyesTarget = samplePointsFromAsset(eyesAsset, 42);
+        eyesCracks = generateCracks(eyesAsset.ox + eyesAsset.w / 2, eyesAsset.oy + eyesAsset.h / 2, Math.max(eyesAsset.w, eyesAsset.h) * 0.55, 211);
+      }),
+      loadLocalImage(PIC2_URL, (asset) => {
+        pic2Asset = asset;
+        pic2Target = samplePointsFromAsset(pic2Asset, 77);
+        pic2Cracks = generateCracks(pic2Asset.ox + pic2Asset.w / 2, pic2Asset.oy + pic2Asset.h / 2, Math.max(pic2Asset.w, pic2Asset.h) * 0.55, 307);
+      }),
+    ]).then(() => {
+      if (state === "walk_in") promptEl.textContent = "Stickman incoming...";
+      setStatus("Images ready — click anywhere to unlock audio");
+    });
+
+    class ParticleSystem {
+      constructor(target, ox, oy) {
+        this.n = PARTICLE_COUNT;
+        this.x = new Float32Array(this.n);
+        this.y = new Float32Array(this.n);
+        this.vx = new Float32Array(this.n);
+        this.vy = new Float32Array(this.n);
+        this.sx = new Float32Array(this.n);
+        this.sy = new Float32Array(this.n);
+        this.r = new Float32Array(this.n);
+        this.g = new Float32Array(this.n);
+        this.b = new Float32Array(this.n);
+        this.sr = new Float32Array(this.n);
+        this.sg = new Float32Array(this.n);
+        this.sb = new Float32Array(this.n);
+        this.seed = new Float32Array(this.n);
+        this.swirl = new Float32Array(this.n);
+        this.morphStarted = false;
+        this.setTarget(target);
+        this.triggerBlast(ox, oy, true);
+      }
+      setTarget(target) {
+        this.tx = target.tx; this.ty = target.ty;
+        this.tr = target.tr; this.tg = target.tg; this.tb = target.tb;
+        this.morphStarted = false;
+      }
+      triggerBlast(ox, oy, initial = false) {
+        for (let i = 0; i < this.n; i++) {
+          if (initial) {
+            this.x[i] = ox + (Math.random() - 0.5) * 60;
+            this.y[i] = oy + (Math.random() - 0.5) * 60;
+            this.seed[i] = Math.random() * Math.PI * 2;
+            this.swirl[i] = Math.random() < 0.5 ? -1 : 1;
+          }
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 340 + Math.random() * 1120;
+          this.vx[i] = Math.cos(ang) * spd + (this.x[i] - ox) * 1.1;
+          this.vy[i] = Math.sin(ang) * spd + (this.y[i] - oy) * 1.1;
+          const mode = i % 4;
+          this.r[i] = mode === 2 ? 225 : (mode === 3 ? 185 : 255);
+          this.g[i] = mode === 0 ? 235 : (mode === 1 ? 165 : (mode === 2 ? 95 : 150));
+          this.b[i] = mode === 0 ? 190 : (mode === 1 ? 75 : (mode === 2 ? 45 : 145));
+        }
+        this.morphStarted = false;
+      }
+      update(mode, elapsed, dt, progress) {
+        if (mode === "dispersing") {
+          const drag = Math.exp(-3.1 * dt);
+          for (let i = 0; i < this.n; i++) {
+            this.vy[i] += 260 * dt;
+            this.x[i] += this.vx[i] * dt + Math.sin(elapsed * 4 + this.seed[i]) * 28 * dt;
+            this.y[i] += this.vy[i] * dt + Math.cos(elapsed * 4 + this.seed[i]) * 28 * dt;
+            this.vx[i] *= drag;
+            this.vy[i] *= drag;
+          }
+          this.morphStarted = false;
+        } else if (mode === "locked") {
+          this.x.set(this.tx); this.y.set(this.ty);
+          this.r.set(this.tr); this.g.set(this.tg); this.b.set(this.tb);
+        } else {
+          if (!this.morphStarted) {
+            this.sx.set(this.x); this.sy.set(this.y);
+            this.sr.set(this.r); this.sg.set(this.g); this.sb.set(this.b);
+            this.morphStarted = true;
+          }
+          const colT = Math.min(1, progress * 1.35);
+          const colE = colT * colT * (3 - 2 * colT);
+          for (let i = 0; i < this.n; i++) {
+            const stagger = (this.seed[i] / (Math.PI * 2)) * 0.14;
+            const lt = Math.max(0, Math.min(1, (progress - stagger) / 0.86));
+            let e = lt * lt * (3 - 2 * lt);
+            e = 1 - Math.pow(1 - e, 1.65);
+            const dx = this.tx[i] - this.sx[i];
+            const dy = this.ty[i] - this.sy[i];
+            const env = Math.sin(lt * Math.PI);
+            const swirlPx = (1 - lt) * env * 72 * this.swirl[i];
+            const inv = 1 / (Math.hypot(dx, dy) + 1e-4);
+            this.x[i] = this.sx[i] + dx * e + (-dy * inv) * swirlPx;
+            this.y[i] = this.sy[i] + dy * e + (dx * inv) * swirlPx;
+            this.r[i] = this.sr[i] + (this.tr[i] - this.sr[i]) * colE;
+            this.g[i] = this.sg[i] + (this.tg[i] - this.sg[i]) * colE;
+            this.b[i] = this.sb[i] + (this.tb[i] - this.sb[i]) * colE;
+          }
+        }
+      }
+      draw(alphaScale, shakeX, shakeY) {
+        pBuf32.fill(0);
+        const gain = 1.15 * alphaScale;
+        for (let i = 0; i < this.n; i++) {
+          const px = (this.x[i] + shakeX) | 0;
+          const py = (this.y[i] + shakeY) | 0;
+          if (px < 0 || px >= W - 1 || py < 0 || py >= H - 1) continue;
+          const r = Math.min(255, (this.r[i] * gain) | 0);
+          const g = Math.min(255, (this.g[i] * gain) | 0);
+          const b = Math.min(255, (this.b[i] * gain) | 0);
+          const col = (255 << 24) | (b << 16) | (g << 8) | r;
+          const idx = py * W + px;
+          pBuf32[idx] = col;
+          pBuf32[idx + 1] = col;
+          pBuf32[idx + W] = col;
+        }
+        pCtx.putImageData(pImgData, 0, 0);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.drawImage(pCanvas, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    let state = "walk_in";
+    let elapsed = 0;
+    let stickX = -100;
+    let bombX = BOMB_GROUND_X, bombY = BOMB_GROUND_Y;
+    let bombVx = 1040, bombVy = -500, bombAngle = 0;
+    let impactX = DETONATE_X, impactY = DETONATE_Y;
+    let shakeAmp = 0;
+    let ps = null;
+    let sparks = [];
+    let smoke = [];
+    let shrapnel = [];
+
+    function resetSim() {
+      state = "walk_in";
+      elapsed = 0;
+      stickX = -100;
+      bombX = BOMB_GROUND_X;
+      bombY = BOMB_GROUND_Y;
+      bombVx = 1040;
+      bombVy = -500;
+      bombAngle = 0;
+      shakeAmp = 0;
+      ps = null;
+      sparks = [];
+      smoke = [];
+      shrapnel = [];
+      promptEl.textContent = "Stickman incoming...";
+      promptEl.classList.remove("hidden");
+      canvas.classList.remove("lit-ready");
+      try { audio.pause(); audio.currentTime = 0; } catch (_) {}
+    }
+
+    function lightBomb() {
+      if (state !== "ready_to_light") return;
+      state = "windup";
+      elapsed = 0;
+      promptEl.textContent = "Fuse lit! Here it goes...";
+      canvas.classList.remove("lit-ready");
+      startAudioFromBeginning();
+    }
+
+    function spawnShrapnel(x, y) {
+      for (let i = 0; i < 48; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 240 + Math.random() * 920;
+        shrapnel.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          rot: Math.random() * Math.PI * 2,
+          vr: (Math.random() - 0.5) * 18,
+          r: 4 + Math.random() * 6,
+          life: 0.35 + Math.random() * 0.45,
+        });
+      }
+    }
+
+    function drawGround() {
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, GROUND_Y);
+      ctx.lineTo(W, GROUND_Y);
+      ctx.stroke();
+    }
+
+    function drawStickman(x, pose, t, shakeX, shakeY) {
+      const gx = x + shakeX;
+      const gy = GROUND_Y + shakeY;
+
+      let hipY = gy - 115;
+      let torsoLean = 0;
+      let legA = 0, legB = 0;
+      let handX = gx + 70, handY = hipY - 90;
+
+      if (pose === "walk") {
+        const swing = Math.sin(t * 10);
+        legA = swing * 0.45;
+        legB = -swing * 0.45;
+        hipY = gy - 115 + Math.abs(Math.cos(t * 10)) * 8;
+        torsoLean = 0.08;
+        handX = gx + 45 * Math.sin(t * 10 + 0.5);
+        handY = hipY - 25;
+      } else if (pose === "grab") {
+        const k = smoothstep(Math.min(1, t / 0.65));
+        hipY = gy - 115 + k * 28;
+        torsoLean = k * 0.65;
+        legA = -k * 0.35;
+        legB = k * 0.4;
+        handX = gx + 95;
+        handY = gy - 115 + k * 65;
+      } else if (pose === "hold") {
+        hipY = gy - 115;
+        torsoLean = 0.05;
+        legA = -0.18;
+        legB = 0.22;
+        handX = gx + 82;
+        handY = hipY - 125 + Math.sin(t * 4) * 5;
+      } else if (pose === "windup") {
+        const k = smoothstep(Math.min(1, t / 0.7));
+        hipY = gy - 115;
+        torsoLean = -0.25 * k + 0.42 * (k > 0.75 ? (k - 0.75) * 4 : 0);
+        legA = -0.35;
+        legB = 0.4;
+        handX = gx + (k < 0.75 ? 82 - k * 145 : -26 + (k - 0.75) * 560);
+        handY = hipY - 125 - (k < 0.75 ? k * 20 : 15);
+      } else if (pose === "follow") {
+        hipY = gy - 115;
+        torsoLean = 0.28;
+        legA = -0.32;
+        legB = 0.42;
+        handX = gx + 125;
+        handY = hipY - 130;
+      }
+
+      const shoulderX = gx + Math.sin(torsoLean) * 105;
+      const shoulderY = hipY - Math.cos(torsoLean) * 105;
+      const headX = shoulderX + Math.sin(torsoLean) * 32;
+      const headY = shoulderY - Math.cos(torsoLean) * 32;
+
+      ctx.save();
+      ctx.strokeStyle = "#e5e7eb";
+      ctx.fillStyle = "#e5e7eb";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      ctx.beginPath();
+      ctx.moveTo(gx, hipY);
+      ctx.lineTo(gx + Math.sin(legA) * 118, gy);
+      ctx.moveTo(gx, hipY);
+      ctx.lineTo(gx + Math.sin(legB) * 118, gy);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(gx, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(headX, headY, 26, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      ctx.lineTo(handX, handY);
+      ctx.moveTo(shoulderX, shoulderY);
+      if (pose === "hold" || pose === "grab") {
+        ctx.lineTo(handX - 18, handY + 12);
+      } else {
+        ctx.lineTo(shoulderX - 42, shoulderY + 58);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      return { handX: handX - shakeX, handY: handY - shakeY };
+    }
+
+    function getFuseTipScreen() {
+      const ca = Math.cos(bombAngle), sa = Math.sin(bombAngle);
+      return {
+        x: bombX + 52 * ca - (-92) * sa,
+        y: bombY + 52 * sa + (-92) * ca,
+      };
+    }
+
+    function drawBomb(dt, shakeX, shakeY, isLit) {
+      if (isLit && Math.random() < 0.85) {
+        smoke.push({
+          x: bombX, y: bombY,
+          vx: -50 + Math.random() * 65,
+          vy: -40 + Math.random() * 55,
+          r: 6 + Math.random() * 7,
+          life: 0.35 + Math.random() * 0.35,
+        });
+      }
+      for (let i = smoke.length - 1; i >= 0; i--) {
+        const s = smoke[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.r += 16 * dt; s.life -= dt;
+        if (s.life <= 0) { smoke.splice(i, 1); continue; }
+        ctx.fillStyle = `rgba(130,126,136,${Math.min(0.32, s.life * 0.6)})`;
+        ctx.beginPath();
+        ctx.arc(s.x + shakeX, s.y + shakeY, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.translate(bombX + shakeX, bombY + shakeY);
+      ctx.rotate(bombAngle);
+      ctx.fillStyle = "#565b63";
+      ctx.fillRect(-16, -68, 32, 22);
+      const grad = ctx.createRadialGradient(-18, -22, 8, 0, 0, 58);
+      grad.addColorStop(0, "#b8c0c8");
+      grad.addColorStop(0.45, "#454a52");
+      grad.addColorStop(1, "#181a1f");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#b39772";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, -64);
+      ctx.quadraticCurveTo(22, -96, 52, -92);
+      ctx.stroke();
+
+      const glowR = isLit ? 18 : 13 + Math.sin(performance.now() * 0.008) * 3;
+      const gTip = ctx.createRadialGradient(52, -92, 1, 52, -92, glowR);
+      gTip.addColorStop(0, "#fffbe6");
+      gTip.addColorStop(0.45, "#ffae42");
+      gTip.addColorStop(1, "rgba(255,100,20,0)");
+      ctx.fillStyle = gTip;
+      ctx.beginPath();
+      ctx.arc(52, -92, glowR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (isLit) {
+        for (let k = 0; k < 4; k++) {
+          const tip = getFuseTipScreen();
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 110 + Math.random() * 280;
+          sparks.push({
+            x: tip.x, y: tip.y,
+            vx: Math.cos(ang) * spd - 60,
+            vy: Math.sin(ang) * spd,
+            life: 0.16 + Math.random() * 0.22,
+          });
+        }
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vy += 420 * dt; sp.life -= dt;
+        if (sp.life <= 0) { sparks.splice(i, 1); continue; }
+        ctx.strokeStyle = `rgba(255,190,90,${Math.min(1, sp.life * 4)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sp.x + shakeX, sp.y + shakeY);
+        ctx.lineTo(sp.x - sp.vx * 0.02 + shakeX, sp.y - sp.vy * 0.02 + shakeY);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawShrapnel(dt, shakeX, shakeY) {
+      for (let i = shrapnel.length - 1; i >= 0; i--) {
+        const d = shrapnel[i];
+        d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 880 * dt; d.rot += d.vr * dt; d.life -= dt;
+        if (d.life <= 0) { shrapnel.splice(i, 1); continue; }
+        ctx.save();
+        ctx.translate(d.x + shakeX, d.y + shakeY);
+        ctx.rotate(d.rot);
+        ctx.fillStyle = `rgba(180,145,120,${Math.min(1, d.life * 2)})`;
+        ctx.fillRect(-d.r, -d.r * 0.55, d.r * 2, d.r * 1.1);
+        ctx.restore();
+      }
+    }
+
+    function drawShockwave(bx, by, t, shakeX, shakeY) {
+      const cx = bx + shakeX, cy = by + shakeY;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      if (t < 0.24) {
+        const k = 1 - t / 0.24;
+        const r = 60 + (1 - k) * 300;
+        ctx.fillStyle = `rgba(255,245,220,${0.85 * k * k})`;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      }
+      const ease = 1 - Math.pow(1 - t, 2.6);
+      const r1 = 45 + ease * 1020;
+      ctx.strokeStyle = `rgba(255,215,155,${Math.pow(1 - t, 1.7) * 0.9})`;
+      ctx.lineWidth = Math.max(2, 22 * (1 - t * 0.8));
+      ctx.beginPath(); ctx.arc(cx, cy, r1, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    canvas.addEventListener("pointerdown", () => {
+      if (!audioUnlocked) {
+        audioUnlocked = true;
+        audio.volume = MUSIC_VOLUME;
+        audio.play().then(() => audio.pause()).catch(() => {});
+      }
+      if (state === "ready_to_light") lightBomb();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.code === "Enter") {
+        if (state === "ready_to_light") { e.preventDefault(); lightBomb(); }
+      } else if (e.key === "r" || e.key === "R") {
+        resetSim();
+      }
+    });
+
+    resetSim();
+
+    let lastTime = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const timeSec = now * 0.001;
+      lastTime = now;
+      elapsed += dt;
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+
+      let shakeX = 0, shakeY = 0;
+      if (shakeAmp > 0.1) {
+        shakeX = (Math.random() - 0.5) * 2 * shakeAmp;
+        shakeY = (Math.random() - 0.5) * 2 * shakeAmp;
+        shakeAmp *= Math.exp(-9.5 * dt);
+      }
+
+      if (state === "walk_in") {
+        drawGround();
+        stickX += 340 * dt;
+        drawStickman(stickX, "walk", elapsed, shakeX, shakeY);
+        drawBomb(dt, shakeX, shakeY, false);
+        if (stickX >= BOMB_GROUND_X - 95) {
+          stickX = BOMB_GROUND_X - 95;
+          state = "grab";
+          elapsed = 0;
+        }
+      } else if (state === "grab") {
+        drawGround();
+        const hand = drawStickman(stickX, "grab", elapsed, shakeX, shakeY);
+        if (elapsed > 0.45) {
+          bombX = hand.handX;
+          bombY = hand.handY;
+        }
+        drawBomb(dt, shakeX, shakeY, false);
+        if (elapsed >= 0.72) {
+          state = "ready_to_light";
+          elapsed = 0;
+          promptEl.textContent = "Click the glowing fuse (or press Space) to light the bomb!";
+          canvas.classList.add("lit-ready");
+        }
+      } else if (state === "ready_to_light") {
+        drawGround();
+        const hand = drawStickman(stickX, "hold", elapsed, shakeX, shakeY);
+        bombX = hand.handX;
+        bombY = hand.handY - 38;
+        bombAngle = -0.15 + Math.sin(elapsed * 3) * 0.06;
+        drawBomb(dt, shakeX, shakeY, false);
+      } else if (state === "windup") {
+        drawGround();
+        const hand = drawStickman(stickX, "windup", elapsed, shakeX, shakeY);
+        bombX = hand.handX;
+        bombY = hand.handY - 32;
+        bombAngle = -0.5 + elapsed * 1.4;
+        drawBomb(dt, shakeX, shakeY, true);
+        if (elapsed >= 0.72) {
+          promptEl.classList.add("hidden");
+          bombVx = 1040;
+          bombVy = -510;
+          state = "throwing";
+          elapsed = 0;
+        }
+      } else if (state === "throwing") {
+        if (elapsed < 0.75) {
+          drawGround();
+          drawStickman(stickX, "follow", elapsed, shakeX, shakeY);
+        }
+        bombVy += 760 * dt;
+        bombX += bombVx * dt;
+        bombY += bombVy * dt;
+        bombAngle += 10.5 * dt;
+        drawBomb(dt, shakeX, shakeY, true);
+        if (bombX >= DETONATE_X || (bombVy > 0 && bombY >= DETONATE_Y)) {
+          impactX = bombX; impactY = bombY;
+          shakeAmp = 24;
+          spawnShrapnel(impactX, impactY);
+          ps = new ParticleSystem(eyesTarget, impactX, impactY);
+          state = "dispersing_eyes";
+          elapsed = 0;
+        }
+      } else if (state === "dispersing_eyes") {
+        const t = Math.min(1, elapsed / DISPERSE_DURATION);
+        drawShockwave(impactX, impactY, t, shakeX, shakeY);
+        drawShrapnel(dt, shakeX, shakeY);
+        ps.update("dispersing", elapsed, dt, 0);
+        ps.draw(0.95, shakeX, shakeY);
+        if (elapsed >= DISPERSE_DURATION) { ps.setTarget(eyesTarget); state = "morphing_eyes"; elapsed = 0; }
+      } else if (state === "morphing_eyes") {
+        const p = Math.min(1, elapsed / MORPH_DURATION);
+        ps.update("morphing", elapsed, dt, p);
+        ps.draw(0.95, shakeX, shakeY);
+        if (p >= 1) { state = "revealing_eyes"; elapsed = 0; }
+      } else if (state === "revealing_eyes") {
+        const rev = smoothstep(elapsed / IMAGE_FADE_DURATION);
+        ps.update("locked", elapsed, dt, 1);
+        ps.draw(1 - rev * 0.65, 0, 0);
+        ctx.save(); ctx.globalAlpha = rev;
+        ctx.drawImage(eyesAsset.canvas, eyesAsset.ox, eyesAsset.oy);
+        ctx.restore();
+        if (elapsed >= IMAGE_FADE_DURATION) { state = "hold_eyes"; elapsed = 0; }
+      } else if (state === "hold_eyes") {
+        ctx.drawImage(eyesAsset.canvas, eyesAsset.ox, eyesAsset.oy);
+        if (elapsed >= HOLD_EYES_DURATION) { state = "cracking_eyes"; elapsed = 0; }
+      } else if (state === "cracking_eyes") {
+        const p = Math.min(1, elapsed / CRACK_DURATION);
+        const tremor = (1.5 + p * 6.5) * Math.sin(elapsed * 75);
+        drawCrackingAsset(eyesAsset, eyesCracks, p, tremor, tremor * 0.6);
+        if (elapsed >= CRACK_DURATION) {
+          shakeAmp = 22;
+          spawnShrapnel(DETONATE_X, DETONATE_Y);
+          ps.triggerBlast(DETONATE_X, DETONATE_Y);
+          state = "blast_to_pic2";
+          elapsed = 0;
+        }
+      } else if (state === "blast_to_pic2") {
+        const t = Math.min(1, elapsed / DISPERSE_DURATION);
+        drawShockwave(DETONATE_X, DETONATE_Y, t, shakeX, shakeY);
+        drawShrapnel(dt, shakeX, shakeY);
+        ps.update("dispersing", elapsed, dt, 0);
+        ps.draw(0.95, shakeX, shakeY);
+        if (elapsed >= DISPERSE_DURATION) { ps.setTarget(pic2Target); state = "morphing_pic2"; elapsed = 0; }
+      } else if (state === "morphing_pic2") {
+        const p = Math.min(1, elapsed / MORPH_DURATION);
+        ps.update("morphing", elapsed, dt, p);
+        ps.draw(0.95, shakeX, shakeY);
+        if (p >= 1) { state = "revealing_pic2"; elapsed = 0; }
+      } else if (state === "revealing_pic2") {
+        const rev = smoothstep(elapsed / IMAGE_FADE_DURATION);
+        ps.update("locked", elapsed, dt, 1);
+        ps.draw(1 - rev * 0.65, 0, 0);
+        ctx.save(); ctx.globalAlpha = rev;
+        ctx.drawImage(pic2Asset.canvas, pic2Asset.ox, pic2Asset.oy);
+        ctx.restore();
+        if (elapsed >= IMAGE_FADE_DURATION) { state = "hold_pic2"; elapsed = 0; }
+      } else if (state === "hold_pic2") {
+        ctx.drawImage(pic2Asset.canvas, pic2Asset.ox, pic2Asset.oy);
+        if (elapsed >= HOLD_SECOND_PIC_DURATION) { state = "cracking_pic2"; elapsed = 0; }
+      } else if (state === "cracking_pic2") {
+        const p = Math.min(1, elapsed / CRACK_DURATION);
+        const tremor = (1.8 + p * 7) * Math.sin(elapsed * 82);
+        drawCrackingAsset(pic2Asset, pic2Cracks, p, tremor, tremor * 0.6);
+        if (elapsed >= CRACK_DURATION) {
+          shakeAmp = 26;
+          spawnShrapnel(DETONATE_X, DETONATE_Y);
+          ps.triggerBlast(DETONATE_X, DETONATE_Y);
+          state = "blast_to_message";
+          elapsed = 0;
+        }
+      } else if (state === "blast_to_message") {
+        const t = Math.min(1, elapsed / DISPERSE_DURATION);
+        drawShockwave(DETONATE_X, DETONATE_Y, t, shakeX, shakeY);
+        drawShrapnel(dt, shakeX, shakeY);
+        ps.update("dispersing", elapsed, dt, 0);
+        ps.draw(0.95, shakeX, shakeY);
+        if (elapsed >= DISPERSE_DURATION) { ps.setTarget(messageTarget); state = "morphing_message"; elapsed = 0; }
+      } else if (state === "morphing_message") {
+        const p = Math.min(1, elapsed / FINAL_MORPH_DURATION);
+        ps.update("morphing", elapsed, dt, p);
+        ps.draw(1.0, shakeX, shakeY);
+        updateAndDrawHearts(dt, timeSec, smoothstep(Math.max(0, (p - 0.55) / 0.45)));
+        if (p >= 1) { state = "final_message"; elapsed = 0; }
+      } else if (state === "final_message") {
+        ps.update("locked", elapsed, dt, 1);
+        ps.draw(1.0, 0, 0);
+        updateAndDrawHearts(dt, timeSec, 1);
+      }
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
